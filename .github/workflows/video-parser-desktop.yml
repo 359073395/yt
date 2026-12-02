@@ -38,7 +38,7 @@ jobs:
         working-directory: project/video-parser/desktop
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v6
         with:
           node-version: "26"
           cache: npm
@@ -140,7 +140,7 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v6
         with:
           node-version: '26'
       - name: Verify candidate identity and previous signature, then upgrade
