@@ -1,5 +1,5 @@
 //! One local HTTP proxy route shared by extraction, media transfer and live recording.
-//! Never changes OS/v2rayN settings and never persists proxy credentials.
+//! Never changes OS/proxy client settings and never persists proxy credentials.
 use super::*;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -10,12 +10,25 @@ impl Default for Config {
 }
 static CONFIG: std::sync::OnceLock<RwLock<Config>> = std::sync::OnceLock::new();
 fn config() -> Config { CONFIG.get_or_init(|| RwLock::new(Config::default())).read().unwrap_or_else(|p| p.into_inner()).clone() }
+fn normalize_address(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if !trimmed.is_empty() && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        if let Ok(port) = trimmed.parse::<u16>() {
+            return format!("http://127.0.0.1:{port}");
+        }
+    }
+    if !trimmed.contains("://") && (trimmed.starts_with("127.0.0.1:") || trimmed.starts_with("localhost:") || trimmed.starts_with("[::1]:")) {
+        return format!("http://{trimmed}");
+    }
+    trimmed.to_string()
+}
 fn validate_address(raw: &str) -> Result<String, String> {
-    let url = Url::parse(raw.trim()).map_err(|_| "请输入本机 HTTP 代理，例如 http://127.0.0.1:10808")?;
+    let normalized = normalize_address(raw);
+    let url = Url::parse(&normalized).map_err(|_| "请输入本机 HTTP 代理，例如 17892 或 http://127.0.0.1:17892")?;
     if url.scheme() != "http" || !matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
         || url.port().is_none() || url.port() == Some(0) || !url.username().is_empty() || url.password().is_some()
         || url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
-        return Err("仅支持本机 HTTP/混合代理端口（不支持 SOCKS 专用端口、账号密码或远程代理）；请查看 v2rayN 的本地监听端口".into());
+        return Err("仅支持本机 HTTP/混合代理端口（不支持 SOCKS 专用端口、账号密码或远程代理）；请查看代理软件（如公司 VPN 17892、v2rayN 10808）的本地监听端口".into());
     }
     Ok(url.as_str().trim_end_matches('/').into())
 }
@@ -141,21 +154,45 @@ pub async fn save_network_settings(app: tauri::AppHandle, request: Config) -> Re
         Ok(value)
     }).await.map_err(|_| "网络配置保存任务异常".to_string())?
 }
+fn check_proxy_reachable(address: &str) -> Result<(), String> {
+    use std::net::{TcpStream, ToSocketAddrs};
+    let url = Url::parse(address).map_err(|_| "代理地址无效".to_string())?;
+    let host = url.host_str().ok_or("代理地址缺少主机")?;
+    let port = url.port().ok_or("代理地址缺少端口")?;
+    let addrs: Vec<_> = (host.trim_matches(['[', ']']), port)
+        .to_socket_addrs()
+        .map_err(|_| format!("无法解析本机代理地址（{address}）"))?
+        .collect();
+    if addrs.into_iter().any(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(2)).is_ok()) {
+        return Ok(());
+    }
+    Err(format!("本地代理端口不可达（{address} 未监听或未连接）：请确认公司 VPN / 代理软件已开启并点击连接"))
+}
 #[tauri::command]
 pub async fn detect_local_proxy() -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(|| system_address().ok_or_else(|| "未检测到启用的本机 HTTP 系统代理，请填写 v2rayN 显示的 HTTP/混合端口；不会自动修改系统设置".into())).await.map_err(|_| "读取本机代理失败".to_string())?
+    tauri::async_runtime::spawn_blocking(|| system_address().ok_or_else(|| "未检测到启用的本机 HTTP 系统代理，请手动填写本地 HTTP/混合端口（如 17892 或 http://127.0.0.1:10808）；不会自动修改系统设置".into())).await.map_err(|_| "读取本机代理失败".to_string())?
 }
 #[tauri::command]
 pub async fn test_network_proxy(request: Config) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let value = validate(request)?;
         let endpoint = route(&value, "https://www.tiktok.com/");
-        let mut builder = reqwest::blocking::Client::builder().no_proxy().timeout(Duration::from_secs(12));
+        let route_label = endpoint.as_deref().unwrap_or("直连");
+        if let Some(address) = &endpoint {
+            check_proxy_reachable(address)?;
+        }
+        let mut builder = reqwest::blocking::Client::builder().no_proxy().timeout(Duration::from_secs(15));
         if let Some(address) = &endpoint { builder = builder.proxy(reqwest::Proxy::all(address).map_err(|_| "代理地址无效")?); }
         let response = builder.build().map_err(|_| "无法创建网络测试")?.get("https://www.tiktok.com/").header(reqwest::header::USER_AGENT, BROWSER_USER_AGENT).send()
-            .map_err(|_| "TikTok 连接失败：请确认 v2rayN 已运行、端口正确，且当前节点能访问 TikTok")?;
+            .map_err(|err| {
+                if err.is_timeout() {
+                    format!("TikTok 连接超时（{route_label}，超过 15 秒）：请检查代理节点延迟或切换节点后重试")
+                } else {
+                    format!("TikTok 连接失败（{route_label}）：{err}；请确认代理软件已连接且当前节点能访问 TikTok")
+                }
+            })?;
         if !response.status().is_success() { return Err(format!("已连接网络，但 TikTok 返回 HTTP {}；这不代表直播可录", response.status().as_u16())); }
-        Ok(format!("TikTok 网页可连接（{}）。此测试不等于直播录制成功；保存后对新任务生效。", endpoint.unwrap_or_else(|| "直连".into())))
+        Ok(format!("TikTok 网页可连接（{route_label}）。此测试不等于直播录制成功；保存后对新任务生效。"))
     }).await.map_err(|_| "代理测试任务异常".to_string())?
 }
 #[cfg(test)]
@@ -182,7 +219,18 @@ mod tests {
     }
     #[test] fn accepts_only_loopback_http_ports() {
         assert_eq!(validate_address("http://127.0.0.1:10808/").unwrap(), "http://127.0.0.1:10808");
-        for address in ["socks5://127.0.0.1:10808", "http://example.com:8080", "http://127.0.0.1:0", "http://a:b@127.0.0.1:10808", "http://127.0.0.1:10808/path", "http://127.0.0.1:10808?token=secret"] { assert!(validate_address(address).is_err()); }
+        assert_eq!(validate_address("17892").unwrap(), "http://127.0.0.1:17892");
+        assert_eq!(validate_address("127.0.0.1:17892").unwrap(), "http://127.0.0.1:17892");
+        assert_eq!(validate_address("localhost:17892").unwrap(), "http://localhost:17892");
+        assert_eq!(validate_address("[::1]:17892").unwrap(), "http://[::1]:17892");
+        for address in ["0", "socks5://127.0.0.1:10808", "http://example.com:8080", "example.com:17892", "http://127.0.0.1:0", "http://a:b@127.0.0.1:10808", "http://127.0.0.1:10808/path", "http://127.0.0.1:10808?token=secret"] { assert!(validate_address(address).is_err()); }
+    }
+    #[test] fn reports_unreachable_local_proxy_port() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let unused_port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let err = check_proxy_reachable(&format!("http://127.0.0.1:{unused_port}")).unwrap_err();
+        assert!(err.contains("未监听或未连接"));
     }
     #[test] fn system_proxy_and_domestic_routing() {
         assert_eq!(parse_system_proxy("http=127.0.0.1:10808;https=127.0.0.1:10808"), Some("http://127.0.0.1:10808".into()));

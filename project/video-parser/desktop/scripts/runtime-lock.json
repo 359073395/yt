@@ -1,16 +1,16 @@
 {
-  "checkedAt": "2026-11-06",
+  "checkedAt": "2026-12-16",
   "ytDlp": {
-    "version": "2026.10.26",
-    "source": "https://github.com/yt-dlp/yt-dlp/releases/tag/2026.10.26",
-    "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26/yt-dlp.exe",
-    "sha256": "f5389d3698ecde4ef06f4e6b1ce0294fe9ac1396228c8990b8d3416d6d177a7d"
+    "version": "2026.12.12",
+    "source": "https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.12",
+    "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe",
+    "sha256": "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6"
   },
   "ffmpeg": {
-    "version": "N-128433-gdb8537d8cc",
-    "source": "https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-11-05-12-48",
-    "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-05-12-48/ffmpeg-N-128433-gdb8537d8cc-win64-lgpl-shared.zip",
-    "sha256": "29dc4e7da13bb6d4cbe85e3f0ee4a44c097d75145f4ee200b66080c0236f58b8"
+    "version": "N-129999-g28c10b376f",
+    "source": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-15-12-47",
+    "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-15-12-47/ffmpeg-N-129999-g28c10b376f-win64-lgpl-shared.zip",
+    "sha256": "70f21a31d29bbf230220b95bd8f688a919104bf65f4b3c39a4ad55cc3782f2ef"
   },
   "deno": {
     "version": "2.9.8",
