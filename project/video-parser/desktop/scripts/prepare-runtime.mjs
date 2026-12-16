@@ -12,7 +12,6 @@ mkdirSync(cacheDir, { recursive: true })
 const stage = mkdtempSync(join(cacheDir, 'stage-'))
 const lock = JSON.parse(readFileSync(new URL('./runtime-lock.json', import.meta.url), 'utf8'))
 
-function psQuote(value) { return `'${value.replaceAll("'", "''")}'` }
 function files(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
     const path = join(directory, entry.name)
@@ -21,7 +20,7 @@ function files(directory) {
 }
 function extract(zip, destination) {
   mkdirSync(destination, { recursive: true })
-  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Expand-Archive -LiteralPath ${psQuote(zip)} -DestinationPath ${psQuote(destination)} -Force`], { stdio: 'inherit' })
+  execFileSync('tar.exe', ['-xf', zip, '-C', destination], { stdio: 'inherit' })
 }
 function copyRuntime(source, requiredNames) {
   const executable = files(source).find(path => basename(path).toLowerCase() === requiredNames[0])
