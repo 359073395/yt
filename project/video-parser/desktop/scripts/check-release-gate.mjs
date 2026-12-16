@@ -22,7 +22,10 @@ const tiktokFix = manifest.version === '1.10.2' && receipt.scope === 'tiktok-fre
 // merely because offline tests or the installer build succeed.
 const upstreamAll = manifest.version === '1.11.0' && receipt.scope === 'all-implemented-features-20261106'
 const liveMonitor = manifest.version === '1.12.0' && receipt.scope === 'live-monitoring-20261106'
-const required = liveMonitor
+const patch1121 = manifest.version === '1.12.1' && receipt.scope === 'proxy-runtime-maintenance-20261216'
+const required = patch1121
+  ? ['dependency-audit', 'runtime-integrity', 'automated-regressions', 'proxy-compatibility']
+  : liveMonitor
   ? ['automated-regressions', 'live-monitor-native', 'live-monitor-state-recovery', 'ui-workflows', 'live-manual-regression', 'native-installer-migration']
   : upstreamAll
   ? ['dependency-audit', 'runtime-integrity', 'automated-regressions', 'ui-workflows', 'supported-platform-downloads', 'asr-and-translation', 'personal-feishu-live', 'library-cancel-retry', 'subscriptions', 'live-recording-replay', 'native-installer-migration']
@@ -38,6 +41,7 @@ if (maintenance && (!receipt.approval || !existsSync(resolve(root, 'RELEASE-1.10
 if (tiktokFix && (!receipt.approval || !existsSync(resolve(root, 'RELEASE-1.10.2.md')))) failures.push('缺少本次修复发布批准或公开验证范围')
 if (upstreamAll && (!receipt.approval || !existsSync(resolve(root, 'RELEASE-1.11.0.md')))) failures.push('缺少本次完整维护请求或验证范围说明')
 if (liveMonitor && (!receipt.approval || !existsSync(resolve(root, 'RELEASE-1.12.0.md')))) failures.push('缺少本次开播监控请求或公开验证范围')
+if (patch1121 && (!receipt.approval || !existsSync(resolve(root, 'RELEASE-1.12.1.md')))) failures.push('缺少本次维护更新批准或公开验证范围')
 for (const name of required) {
   const check = receipt.checks[name]
   if (check?.status !== 'passed') { failures.push(`${name}: ${check?.status || 'missing'}`); continue }
@@ -45,7 +49,7 @@ for (const name of required) {
   const rel = relative(root, path)
   if (!check.evidence || isAbsolute(rel) || rel.startsWith('..') || !existsSync(path) || !readFileSync(path, 'utf8').trim()) failures.push(`${name}: 缺少项目内的实测证据`)
 }
-const sourcePaths = ['src', 'src-tauri/src', 'src-tauri/tauri.conf.json', 'package-lock.json', 'src-tauri/resources/bin/yt-dlp-plugins', ...((maintenance || tiktokFix || upstreamAll || liveMonitor) ? ['package.json', 'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock', 'scripts'] : []), ...(tiktokFix ? ['src-tauri/examples/tiktok-smoke.rs', 'src-tauri/build.rs'] : []), ...((upstreamAll || liveMonitor) ? ['src-tauri/examples', 'src-tauri/build.rs', 'vite.config.ts'] : [])]
+const sourcePaths = ['src', 'src-tauri/src', 'src-tauri/tauri.conf.json', 'package-lock.json', 'src-tauri/resources/bin/yt-dlp-plugins', ...((maintenance || tiktokFix || upstreamAll || liveMonitor || patch1121) ? ['package.json', 'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock', 'scripts'] : []), ...(tiktokFix ? ['src-tauri/examples/tiktok-smoke.rs', 'src-tauri/build.rs'] : []), ...((upstreamAll || liveMonitor || patch1121) ? ['src-tauri/examples', 'src-tauri/build.rs', 'vite.config.ts'] : [])]
 for (const path of sourcePaths) {
   const tree = execFileSync('git', ['rev-parse', `HEAD:project/video-parser/desktop/${path}`], { cwd: root, encoding: 'utf8' }).trim()
   if (receipt.sourceTrees?.[path] !== tree) failures.push(`${path}: 验收未对应当前源码`)
