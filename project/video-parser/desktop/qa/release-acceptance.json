@@ -1,17 +1,17 @@
 {
-  "version": "1.12.2",
-  "scope": "model-proxy-diagnostics-20261218",
-  "approval": "用户明确要求修复模型下载代理、弹窗报错等 Bug 并发布 1.12.2（2026-12-18）。",
+  "version": "1.12.3",
+  "scope": "model-domestic-mirror-20261218",
+  "approval": "用户明确选择方案1，为模型下载加入国内镜像直连并发布 1.12.3（2026-12-18）。",
   "sourceTrees": {
     "src": "07afeb6dbd722a08464b2a08a62494cc8f6c873c",
-    "src-tauri/src": "69c56d04b446de00830e1e897d1d8a6ce263d7da",
-    "src-tauri/tauri.conf.json": "2848c50307cc67be1792ee365ce3b07a36375ade",
-    "package-lock.json": "52f8f0fa4969aa8bedff9df3823630a39af8111e",
+    "src-tauri/src": "5e83645735d1594bf102df1eb23e457e1035cb91",
+    "src-tauri/tauri.conf.json": "cf6d777c1399b0146aeaf86ade50c111824a8c56",
+    "package-lock.json": "31660698a168b116a29c6b978865e41da2379cfd",
     "src-tauri/resources/bin/yt-dlp-plugins": "2f9b98c8a564ed70144c409f2b406a879e453ad4",
-    "package.json": "a9e3d7ce11af07c4534fe2d19f1e038def9ab995",
-    "src-tauri/Cargo.toml": "76eb11955aede62fd929c363ed216e527d4fe003",
-    "src-tauri/Cargo.lock": "9c08bb5c6460e9f7d405a0b6e0f9a2429d8835cb",
-    "scripts": "2b53ea3726f273298f6dd97966be03d12ed45e5c",
+    "package.json": "934218e266e7d8367ed063fc8451ad7249acfe57",
+    "src-tauri/Cargo.toml": "842387c209f098c590a11861e5b9b248c93f4eca",
+    "src-tauri/Cargo.lock": "51c53e6d50352fbeb26a4e18a399d2015dd948b3",
+    "scripts": "0f3ea5610930e03cdfff02b7292c8ebf79513b96",
     "src-tauri/examples": "a761522d288afc5ec691b230721d36aa0c853c5a",
     "src-tauri/build.rs": "27275a96e84c62a27934a1004249fa0dd52ce240",
     "vite.config.ts": "22fb66e5f5fa94095b2ca177493094cf4ad69a3c"
@@ -19,19 +19,19 @@
   "checks": {
     "dependency-audit": {
       "status": "passed",
-      "evidence": "qa/release-1.12.2.md"
+      "evidence": "qa/release-1.12.3.md"
     },
     "runtime-integrity": {
       "status": "passed",
-      "evidence": "qa/release-1.12.2.md"
+      "evidence": "qa/release-1.12.3.md"
     },
     "automated-regressions": {
       "status": "passed",
-      "evidence": "qa/release-1.12.2.md"
+      "evidence": "qa/release-1.12.3.md"
     },
     "proxy-compatibility": {
       "status": "passed",
-      "evidence": "qa/release-1.12.2.md"
+      "evidence": "qa/release-1.12.3.md"
     }
   }
 }
