@@ -168,7 +168,7 @@ pub fn safe_error(raw: &str) -> String {
 }
 fn failed_detail(raw: &str, bytes: u64) -> String {
     let lower = raw.to_ascii_lowercase();
-    let cause = if lower.contains("10054") || lower.contains("handshake") { "直播连接被重置/TLS 握手失败；请在“账号 → 网络代理”选择本机代理，并确认 v2rayN 节点可访问 TikTok" }
+    let cause = if lower.contains("10054") || lower.contains("handshake") { "直播连接被重置/TLS 握手失败；请在“账号 → 网络代理”选择本机代理，并确认代理软件（如公司 VPN / v2rayN）节点可访问 TikTok" }
         else if lower.contains("403") || lower.contains("401") { "直播源拒绝访问；可能是地区、账号权限或签名失效，代理连通不代表有直播访问权限" }
         else if lower.contains("timed out") || lower.contains("timeout") { "直播连接超时；请检查代理端口、节点和直播间是否仍在开播" }
         else { "直播源中断或录制引擎失败" };

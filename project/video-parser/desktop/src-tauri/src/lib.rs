@@ -528,6 +528,50 @@ fn ai_error_detail(payload: &Value) -> &str {
         .unwrap_or("接口拒绝了请求")
 }
 
+fn ai_uses_proxy(endpoint: &Url) -> bool {
+    let Some(host) = endpoint.host_str().map(str::to_ascii_lowercase) else {
+        return false;
+    };
+    let clean = host.trim_matches(['[', ']']);
+    if clean == "localhost" {
+        return false;
+    }
+    if let Ok(ip) = clean.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                !(v4.is_loopback() || v4.is_private() || v4.is_link_local())
+            }
+            std::net::IpAddr::V6(v6) => !(v6.is_loopback() || v6.is_unspecified()),
+        };
+    }
+    let domestic = [
+        "cn",
+        "deepseek.com",
+        "aliyuncs.com",
+        "volces.com",
+        "baidubce.com",
+        "hunyuan.cloud.tencent.com",
+        "minimaxi.com",
+        "minimax.chat",
+    ];
+    !domestic
+        .iter()
+        .any(|suffix| clean == *suffix || clean.ends_with(&format!(".{suffix}")))
+}
+
+fn ai_client(endpoint: &Url, timeout: Duration) -> Result<reqwest::blocking::Client, String> {
+    let builder = if ai_uses_proxy(endpoint) {
+        network::client(endpoint.as_str())
+    } else {
+        reqwest::blocking::Client::builder().no_proxy()
+    };
+    builder
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(timeout)
+        .build()
+        .map_err(|error| format!("无法创建 AI 接口连接：{error}"))
+}
+
 fn call_ai_translation(
     base_url: &str,
     model: &str,
@@ -554,10 +598,7 @@ fn call_ai_translation(
             }
         ]
     });
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(90))
-        .build()
-        .map_err(|error| format!("无法创建 AI 接口连接：{error}"))?;
+    let client = ai_client(&endpoint, Duration::from_secs(90))?;
     let mut request = client
         .post(endpoint)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -587,10 +628,7 @@ fn call_ai_translation(
 
 fn fetch_ai_models(base_url: &str, api_key: &str) -> Result<Vec<String>, String> {
     let endpoint = normalize_ai_models_endpoint(base_url)?;
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|error| format!("无法创建 AI 接口连接：{error}"))?;
+    let client = ai_client(&endpoint, Duration::from_secs(30))?;
     let mut request = client.get(endpoint);
     if !api_key.trim().is_empty() {
         request = request.bearer_auth(api_key.trim());
@@ -3162,13 +3200,15 @@ async fn download_model(
     tauri::async_runtime::spawn_blocking(move || {
         let partial = target.with_extension("bin.part");
         let url = format!("{MODEL_BASE_URL}/ggml-{model_id}.bin");
-        let mut response = reqwest::blocking::Client::builder()
+        let mut response = network::client(&url)
+            .connect_timeout(Duration::from_secs(20))
+            .timeout(Duration::from_secs(20 * 60))
             .build()
             .map_err(|error| error.to_string())?
-            .get(url)
+            .get(&url)
             .send()
             .and_then(reqwest::blocking::Response::error_for_status)
-            .map_err(|error| format!("模型下载失败：{error}"))?;
+            .map_err(|error| format!("模型下载失败（请确认“账号 → 网络代理”可访问 Hugging Face）：{error}"))?;
         let total = response.content_length().unwrap_or(spec.2);
         let mut file =
             File::create(&partial).map_err(|error| format!("无法创建模型文件：{error}"))?;
@@ -3181,14 +3221,22 @@ async fn download_model(
                 let _ = fs::remove_file(&partial);
                 return Err("模型下载已取消".into());
             }
-            let size = response
-                .read(&mut buffer)
-                .map_err(|error| format!("模型下载中断：{error}"))?;
+            let size = match response.read(&mut buffer) {
+                Ok(size) => size,
+                Err(error) => {
+                    drop(file);
+                    let _ = fs::remove_file(&partial);
+                    return Err(format!("模型下载中断：{error}"));
+                }
+            };
             if size == 0 {
                 break;
             }
-            file.write_all(&buffer[..size])
-                .map_err(|error| format!("模型写入失败：{error}"))?;
+            if let Err(error) = file.write_all(&buffer[..size]) {
+                drop(file);
+                let _ = fs::remove_file(&partial);
+                return Err(format!("模型写入失败：{error}"));
+            }
             downloaded += size as u64;
             let percent = downloaded
                 .saturating_mul(100)
@@ -3233,7 +3281,9 @@ async fn download_translation_model(
     let cancel = state.cancel_model.clone();
     cancel.store(false, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
-        let client = reqwest::blocking::Client::builder()
+        let client = network::client(TRANSLATION_BASE_URL)
+            .connect_timeout(Duration::from_secs(20))
+            .timeout(Duration::from_secs(20 * 60))
             .build()
             .map_err(|error| error.to_string())?;
         let mut completed = TRANSLATION_MODEL_FILES
@@ -3268,7 +3318,7 @@ async fn download_translation_model(
                 .get(url)
                 .send()
                 .and_then(reqwest::blocking::Response::error_for_status)
-                .map_err(|error| format!("翻译模型下载失败（{name}）：{error}"))?;
+                .map_err(|error| format!("翻译模型下载失败（{name}，请确认“账号 → 网络代理”可访问 Hugging Face）：{error}"))?;
             let mut file =
                 File::create(&partial).map_err(|error| format!("无法创建翻译模型文件：{error}"))?;
             let mut current = 0u64;
@@ -3279,14 +3329,22 @@ async fn download_translation_model(
                     let _ = fs::remove_file(&partial);
                     return Err("模型下载已取消".into());
                 }
-                let size = response
-                    .read(&mut buffer)
-                    .map_err(|error| format!("翻译模型下载中断：{error}"))?;
+                let size = match response.read(&mut buffer) {
+                    Ok(size) => size,
+                    Err(error) => {
+                        drop(file);
+                        let _ = fs::remove_file(&partial);
+                        return Err(format!("翻译模型下载中断：{error}"));
+                    }
+                };
                 if size == 0 {
                     break;
                 }
-                file.write_all(&buffer[..size])
-                    .map_err(|error| format!("翻译模型写入失败：{error}"))?;
+                if let Err(error) = file.write_all(&buffer[..size]) {
+                    drop(file);
+                    let _ = fs::remove_file(&partial);
+                    return Err(format!("翻译模型写入失败：{error}"));
+                }
                 current += size as u64;
                 let downloaded = completed.saturating_add(current);
                 let _ = app.emit(
@@ -3888,5 +3946,16 @@ mod tests {
         assert!(selector.contains("height<=480"));
         assert!(selector.contains("width<=480"));
         assert!(selector.ends_with("/bv*+ba/b"));
+    }
+
+    #[test]
+    fn ai_client_skips_proxy_for_local_and_domestic_endpoints() {
+        assert!(!ai_uses_proxy(&Url::parse("http://127.0.0.1:11434/v1").unwrap()));
+        assert!(!ai_uses_proxy(&Url::parse("http://localhost:8000/v1").unwrap()));
+        assert!(!ai_uses_proxy(&Url::parse("http://192.168.1.10:11434/v1").unwrap()));
+        assert!(!ai_uses_proxy(&Url::parse("https://api.deepseek.com/v1").unwrap()));
+        assert!(!ai_uses_proxy(&Url::parse("https://open.bigmodel.cn/api/paas/v4").unwrap()));
+        assert!(ai_uses_proxy(&Url::parse("https://api.openai.com/v1").unwrap()));
+        assert!(ai_uses_proxy(&Url::parse("https://openrouter.ai/api/v1").unwrap()));
     }
 }

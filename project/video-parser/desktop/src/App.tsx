@@ -158,6 +158,7 @@ function App() {
   const [modelPrompt, setModelPrompt] = React.useState<ModelPromptState | null>(null)
   const [modelProgress, setModelProgress] = React.useState<ModelProgress | null>(null)
   const [modelBusy, setModelBusy] = React.useState(false)
+  const [modelModalError, setModelModalError] = React.useState<string | null>(null)
   const [translationTarget, setTranslationTarget] = React.useState<'none' | 'zh'>(() => window.localStorage.getItem('yinglian-translation-target') === 'none' ? 'none' : 'zh')
   const includeCopy = translationTarget === 'zh'
   const [translationProvider, setTranslationProvider] = React.useState<TranslationProvider>(() => window.localStorage.getItem('yinglian-translation-provider') === 'api' ? 'api' : 'local')
@@ -355,6 +356,7 @@ function App() {
     setAiDraft({ baseUrl: aiSettings.base_url, model: aiSettings.model, apiKey: '' })
     setSettingsProvider(translationProvider)
     setAiSettingsStatus(null)
+    setModelModalError(null)
     setAvailableAiModels([])
     setModelsOpen(true)
   }
@@ -458,6 +460,7 @@ function App() {
 
   async function installModel(selected: string) {
     setModelBusy(true)
+    setModelModalError(null)
     setModelProgress({ model_id: selected, percent: 0, downloaded: 0, total: 0, message: '正在连接模型仓库' })
     try {
       await invoke('download_model', { modelId: selected })
@@ -466,6 +469,9 @@ function App() {
       await refreshRuntime()
       const name = runtime?.models.find((model) => model.id === selected)?.name || '多语言语音模型'
       setMessage(`${name}已下载并设为当前模型。`)
+    } catch (error) {
+      setModelModalError(String(error))
+      throw error
     } finally {
       setModelBusy(false)
       setModelProgress(null)
@@ -473,11 +479,16 @@ function App() {
   }
 
   async function removeModel(selected: string) {
-    await invoke('delete_model', { modelId: selected })
-    if (window.localStorage.getItem('yinglian-model') === selected) {
-      window.localStorage.removeItem('yinglian-model')
+    setModelModalError(null)
+    try {
+      await invoke('delete_model', { modelId: selected })
+      if (window.localStorage.getItem('yinglian-model') === selected) {
+        window.localStorage.removeItem('yinglian-model')
+      }
+      await refreshRuntime()
+    } catch (error) {
+      setModelModalError(String(error))
     }
-    await refreshRuntime()
   }
 
   function selectModel(selected: string) {
@@ -485,12 +496,18 @@ function App() {
     if (!model?.installed) return
     window.localStorage.setItem('yinglian-model', selected)
     setModelId(selected)
+    setModelModalError(null)
     setMessage(`已选用 ${model.name}，后续 AI 语音识别将使用此模型。`)
   }
 
   async function prepareTranslation() {
-    if (!runtime?.model_server_url) throw new Error('本地模型服务尚未启动。')
+    if (!runtime?.model_server_url) {
+      const error = new Error('本地模型服务尚未启动。')
+      setModelModalError(error.message)
+      throw error
+    }
     setTranslationBusy(true)
+    setModelModalError(null)
     setTranslationProgress({ percent: 0, message: '正在连接中文翻译模型' })
     try {
       if (!runtime.translation_model_installed) {
@@ -500,6 +517,9 @@ function App() {
       await preloadTranslationModel(runtime.model_server_url, (percent, detail) => setTranslationProgress({ percent, message: detail }))
       setTranslationCached(true)
       setMessage('中文翻译模型已准备好。')
+    } catch (error) {
+      setModelModalError(String(error))
+      throw error
     } finally {
       setTranslationBusy(false)
     }
@@ -507,12 +527,15 @@ function App() {
 
   async function removeTranslationModel() {
     setTranslationBusy(true)
+    setModelModalError(null)
     try {
       clearTranslationModel()
       await invoke('delete_translation_model')
       setTranslationCached(false)
       setTranslationProgress({ percent: 0, message: '' })
       await refreshRuntime()
+    } catch (error) {
+      setModelModalError(String(error))
     } finally {
       setTranslationBusy(false)
     }
@@ -646,6 +669,7 @@ function App() {
   }
 
   function skipModelSetup() {
+    setModelModalError(null)
     if (modelPrompt?.speech) {
       window.localStorage.setItem('yinglian-transcript-mode', 'none')
       setTranscriptMode('none')
@@ -960,6 +984,7 @@ function App() {
             </div>
             <button className="model-folder path-readable" type="button" onClick={chooseModelDirectory}><FolderOpen /><span title={runtime?.model_dir}>{runtime?.model_dir || '正在读取模型位置'}</span><em>更改位置</em></button>
             {(modelBusy || translationBusy) && <div className="model-confirm-progress"><div><span>{modelProgress?.message || translationProgress.message}</span><b>{Math.round(modelProgress?.percent || translationProgress.percent)}%</b></div><div><i style={{ width: `${modelProgress?.percent || translationProgress.percent}%` }} /></div></div>}
+            {modelModalError && <div className="settings-status" role="alert"><AlertCircle />{modelModalError}</div>}
             <div className="modal-actions"><button type="button" onClick={skipModelSetup} disabled={modelBusy || translationBusy}>暂不使用 AI</button><button className="confirm" type="button" onClick={confirmModelSetup} disabled={modelBusy || translationBusy}>{modelBusy || translationBusy ? <LoaderCircle className="spin" /> : <Download />}下载并继续</button></div>
           </section>
         </div>
@@ -985,9 +1010,10 @@ function App() {
           <section className="modal model-modal" onMouseDown={(event) => event.stopPropagation()}><button className="modal-close" aria-label="关闭模型窗口" type="button" disabled={aiSettingsBusy || aiModelsBusy} onClick={() => !modelBusy && !translationBusy && !aiSettingsBusy && !aiModelsBusy && setModelsOpen(false)}><X /></button><Languages className="modal-mark" /><h2>模型</h2><p>管理语音识别模型，并选择本地模型或兼容 OpenAI 格式的 AI 接口完成中文翻译。</p>
             <button className="model-folder path-readable" type="button" disabled={modelBusy || translationBusy} onClick={chooseModelDirectory}><FolderOpen /><span title={runtime?.model_dir}>{runtime?.model_dir || '正在读取模型目录'}</span><em>选择位置</em></button>
             {modelProgress && <div className="model-confirm-progress"><div><span>{modelProgress.message}</span><b>{Math.round(modelProgress.percent)}%</b></div><div><i style={{ width: `${modelProgress.percent}%` }} /></div><small>{formatBytes(modelProgress.downloaded)} / {formatBytes(modelProgress.total)}</small><button type="button" onClick={() => invoke('cancel_model_download')}>取消下载</button></div>}
-            {translationBusy && <div className="model-confirm-progress"><div><span>{translationProgress.message || '正在准备中文翻译模型'}</span><b>{Math.round(translationProgress.percent)}%</b></div><div><i style={{ width: `${translationProgress.percent}%` }} /></div></div>}
+            {translationBusy && <div className="model-confirm-progress"><div><span>{translationProgress.message || '正在准备中文翻译模型'}</span><b>{Math.round(translationProgress.percent)}%</b></div><div><i style={{ width: `${translationProgress.percent}%` }} /></div>{!runtime?.translation_model_installed && <button type="button" onClick={() => invoke('cancel_model_download')}>取消下载</button>}</div>}
+            {modelModalError && <div className="settings-status" role="alert"><AlertCircle />{modelModalError}</div>}
             <h3 className="model-group-title">语音识别模型 · 来源 Whisper 官方上游</h3>
-            <div className="model-list speech-model-list">{runtime?.models.map((model) => <article className={model.id === modelId && model.installed ? 'selected' : ''} key={model.id}><div><strong>{model.name}</strong><span>{formatBytes(model.size_bytes)}{model.recommended ? ' · 推荐' : ''}</span></div><div className="model-actions">{model.installed && <button type="button" className={model.id === modelId ? 'current' : 'use'} disabled={modelBusy || model.id === modelId} onClick={() => selectModel(model.id)}>{model.id === modelId ? <Check /> : null}{model.id === modelId ? '使用中' : '选用'}</button>}{model.installed ? <button type="button" className="danger icon-only" aria-label={`删除 ${model.name}`} disabled={modelBusy} onClick={() => removeModel(model.id)}><Trash2 /></button> : <button type="button" disabled={modelBusy} onClick={() => installModel(model.id)}><Download />下载</button>}</div></article>)}</div>
+            <div className="model-list speech-model-list">{runtime?.models.map((model) => <article className={model.id === modelId && model.installed ? 'selected' : ''} key={model.id}><div><strong>{model.name}</strong><span>{formatBytes(model.size_bytes)}{model.recommended ? ' · 推荐' : ''}</span></div><div className="model-actions">{model.installed && <button type="button" className={model.id === modelId ? 'current' : 'use'} disabled={modelBusy || model.id === modelId} onClick={() => selectModel(model.id)}>{model.id === modelId ? <Check /> : null}{model.id === modelId ? '使用中' : '选用'}</button>}{model.installed ? <button type="button" className="danger icon-only" aria-label={`删除 ${model.name}`} disabled={modelBusy} onClick={() => void removeModel(model.id)}><Trash2 /></button> : <button type="button" disabled={modelBusy} onClick={() => void installModel(model.id).catch(() => undefined)}><Download />下载</button>}</div></article>)}</div>
             <div className="translation-provider-settings">
               <h3 className="model-group-title translation-title">中文翻译方式</h3>
               <div className="provider-switch">
@@ -995,7 +1021,7 @@ function App() {
                 <button className={settingsProvider === 'api' ? 'selected' : ''} type="button" onClick={() => chooseTranslationProvider('api')}><Cloud /><span><strong>AI 接口</strong><small>无需下载翻译模型</small></span></button>
               </div>
 
-              {settingsProvider === 'local' ? <div className="model-list translation-model"><article><div><strong>多语言 → 简体中文</strong><span>{formatBytes(runtime?.translation_model_size_bytes || 646109073)} · 生成双语文案</span></div>{translationCached ? <div className="model-actions"><span className="installed-badge"><Check />已安装</span><button type="button" className="danger icon-only" aria-label="删除中文翻译模型" disabled={translationBusy} onClick={removeTranslationModel}><Trash2 /></button></div> : <button type="button" disabled={translationBusy} onClick={prepareTranslation}><Download />下载</button>}</article></div> : <div className="api-settings-form">
+              {settingsProvider === 'local' ? <div className="model-list translation-model"><article><div><strong>多语言 → 简体中文</strong><span>{formatBytes(runtime?.translation_model_size_bytes || 646109073)} · 生成双语文案</span></div>{translationCached ? <div className="model-actions"><span className="installed-badge"><Check />已安装</span><button type="button" className="danger icon-only" aria-label="删除中文翻译模型" disabled={translationBusy} onClick={() => void removeTranslationModel()}><Trash2 /></button></div> : <button type="button" disabled={translationBusy} onClick={() => void prepareTranslation().catch(() => undefined)}><Download />下载</button>}</article></div> : <div className="api-settings-form">
                 <label><span>接口 URL</span><input type="url" value={aiDraft.baseUrl} onChange={(event) => { setAiDraft((current) => ({ ...current, baseUrl: event.target.value })); setAvailableAiModels([]); setAiModelManual(true) }} placeholder="https://api.openai.com/v1" /></label>
                 <label className="api-model-field"><span>AI 模型</span><div><select aria-label="选择上游模型" value={aiModelManual ? '__manual__' : aiDraft.model} onChange={(event) => { if (event.target.value === '__manual__') { setAiModelManual(true) } else { setAiModelManual(false); setAiDraft((current) => ({ ...current, model: event.target.value })) } }}>{availableAiModels.map((model) => <option value={model} key={model}>{model}</option>)}<option value="__manual__">{availableAiModels.length ? '手动填写其他模型…' : '手动填写模型名称'}</option></select><button type="button" disabled={aiModelsBusy} onClick={() => void loadAiModels()}>{aiModelsBusy ? <LoaderCircle className="spin" /> : <RefreshCw />}获取模型</button></div>{aiModelManual && <input className="manual-model-input" type="text" value={aiDraft.model} onChange={(event) => setAiDraft((current) => ({ ...current, model: event.target.value }))} placeholder="例如 gpt-4o-mini" />}</label>
                 <label className="api-key-field"><span>API Key <small>本地接口可留空</small></span><div><KeyRound /><input type="password" autoComplete="off" value={aiDraft.apiKey} onChange={(event) => { setAiDraft((current) => ({ ...current, apiKey: event.target.value })); setAvailableAiModels([]); setAiModelManual(true) }} placeholder={aiSettings.api_key_saved ? '已安全保存，留空不会替换' : 'sk-…'} /></div></label>
