@@ -1,17 +1,17 @@
 {
-  "version": "1.12.1",
-  "scope": "proxy-runtime-maintenance-20261216",
-  "approval": "用户明确授权升级版本号为 1.12.1 并发布到 GitHub Releases（2026-12-16）。",
+  "version": "1.12.2",
+  "scope": "model-proxy-diagnostics-20261218",
+  "approval": "用户明确要求修复模型下载代理、弹窗报错等 Bug 并发布 1.12.2（2026-12-18）。",
   "sourceTrees": {
-    "src": "9fd283d446e90c5132610a24fe1ba141d93f450f",
-    "src-tauri/src": "fcbc555aef1fcb95777450ce57fcf6d9cb1caea5",
-    "src-tauri/tauri.conf.json": "301b623a296b3682dc836fd772f300969e19cd80",
-    "package-lock.json": "c31ddce3a9fdd61ed57a493eca3acf9d4a9a0f6f",
+    "src": "07afeb6dbd722a08464b2a08a62494cc8f6c873c",
+    "src-tauri/src": "59875ecdfcb5b99edbd54cfb0153d74ab0b57453",
+    "src-tauri/tauri.conf.json": "2848c50307cc67be1792ee365ce3b07a36375ade",
+    "package-lock.json": "52f8f0fa4969aa8bedff9df3823630a39af8111e",
     "src-tauri/resources/bin/yt-dlp-plugins": "2f9b98c8a564ed70144c409f2b406a879e453ad4",
-    "package.json": "e261c43780aa38f753e003304c6ed3d80b9ea888",
-    "src-tauri/Cargo.toml": "e68017acf7979704ae9ef92ba322e1acfb5230f7",
-    "src-tauri/Cargo.lock": "570ccb1b6c645ff8e5e6eb1e36f994bb053197ea",
-    "scripts": "bce17bfb1202644b0f1099bbb8427cc5dac278bd",
+    "package.json": "a9e3d7ce11af07c4534fe2d19f1e038def9ab995",
+    "src-tauri/Cargo.toml": "76eb11955aede62fd929c363ed216e527d4fe003",
+    "src-tauri/Cargo.lock": "9c08bb5c6460e9f7d405a0b6e0f9a2429d8835cb",
+    "scripts": "2b53ea3726f273298f6dd97966be03d12ed45e5c",
     "src-tauri/examples": "a761522d288afc5ec691b230721d36aa0c853c5a",
     "src-tauri/build.rs": "27275a96e84c62a27934a1004249fa0dd52ce240",
     "vite.config.ts": "22fb66e5f5fa94095b2ca177493094cf4ad69a3c"
@@ -19,19 +19,19 @@
   "checks": {
     "dependency-audit": {
       "status": "passed",
-      "evidence": "qa/release-1.12.1.md"
+      "evidence": "qa/release-1.12.2.md"
     },
     "runtime-integrity": {
       "status": "passed",
-      "evidence": "qa/release-1.12.1.md"
+      "evidence": "qa/release-1.12.2.md"
     },
     "automated-regressions": {
       "status": "passed",
-      "evidence": "qa/release-1.12.1.md"
+      "evidence": "qa/release-1.12.2.md"
     },
     "proxy-compatibility": {
       "status": "passed",
-      "evidence": "qa/release-1.12.1.md"
+      "evidence": "qa/release-1.12.2.md"
     }
   }
 }
