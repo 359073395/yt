@@ -528,8 +528,11 @@ fn ai_error_detail(payload: &Value) -> &str {
         .unwrap_or("接口拒绝了请求")
 }
 
-fn ai_uses_proxy(endpoint: &Url) -> bool {
-    let Some(host) = endpoint.host_str().map(str::to_ascii_lowercase) else {
+fn ai_uses_proxy(endpoint: &str) -> bool {
+    let Ok(parsed) = Url::parse(endpoint) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str().map(str::to_ascii_lowercase) else {
         return false;
     };
     let clean = host.trim_matches(['[', ']']);
@@ -559,9 +562,9 @@ fn ai_uses_proxy(endpoint: &Url) -> bool {
         .any(|suffix| clean == *suffix || clean.ends_with(&format!(".{suffix}")))
 }
 
-fn ai_client(endpoint: &Url, timeout: Duration) -> Result<reqwest::blocking::Client, String> {
+fn ai_client(endpoint: &str, timeout: Duration) -> Result<reqwest::blocking::Client, String> {
     let builder = if ai_uses_proxy(endpoint) {
-        network::client(endpoint.as_str())
+        network::client(endpoint)
     } else {
         reqwest::blocking::Client::builder().no_proxy()
     };
@@ -3950,12 +3953,12 @@ mod tests {
 
     #[test]
     fn ai_client_skips_proxy_for_local_and_domestic_endpoints() {
-        assert!(!ai_uses_proxy(&Url::parse("http://127.0.0.1:11434/v1").unwrap()));
-        assert!(!ai_uses_proxy(&Url::parse("http://localhost:8000/v1").unwrap()));
-        assert!(!ai_uses_proxy(&Url::parse("http://192.168.1.10:11434/v1").unwrap()));
-        assert!(!ai_uses_proxy(&Url::parse("https://api.deepseek.com/v1").unwrap()));
-        assert!(!ai_uses_proxy(&Url::parse("https://open.bigmodel.cn/api/paas/v4").unwrap()));
-        assert!(ai_uses_proxy(&Url::parse("https://api.openai.com/v1").unwrap()));
-        assert!(ai_uses_proxy(&Url::parse("https://openrouter.ai/api/v1").unwrap()));
+        assert!(!ai_uses_proxy("http://127.0.0.1:11434/v1"));
+        assert!(!ai_uses_proxy("http://localhost:8000/v1"));
+        assert!(!ai_uses_proxy("http://192.168.1.10:11434/v1"));
+        assert!(!ai_uses_proxy("https://api.deepseek.com/v1"));
+        assert!(!ai_uses_proxy("https://open.bigmodel.cn/api/paas/v4"));
+        assert!(ai_uses_proxy("https://api.openai.com/v1"));
+        assert!(ai_uses_proxy("https://openrouter.ai/api/v1"));
     }
 }
