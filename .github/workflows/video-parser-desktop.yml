@@ -117,9 +117,13 @@ jobs:
           if ($LASTEXITCODE) { throw 'Signed updater manifest missing' }
           node scripts/update-channel.mjs (Join-Path $newDir 'latest.json') (Join-Path $newDir 'paoliang-latest.json') '${{ github.repository }}'
           if ($LASTEXITCODE) { throw 'Public channel validation failed' }
+          node scripts/update-channel.mjs (Join-Path $newDir 'latest.json') (Join-Path $newDir 'paoliang-latest-cn.json') '${{ github.repository }}' 'https://edgeone.gh-proxy.com/'
+          if ($LASTEXITCODE) { throw 'CN channel validation failed' }
+          node scripts/update-channel.mjs (Join-Path $newDir 'latest.json') (Join-Path $newDir 'paoliang-latest-cn-fallback.json') '${{ github.repository }}' 'https://gh-proxy.com/'
+          if ($LASTEXITCODE) { throw 'CN fallback channel validation failed' }
           gh release download video-parser-desktop-v1.1.8 --repo '${{ github.repository }}' --pattern latest.json --dir $legacyDir
           if ($LASTEXITCODE) { throw 'Legacy channel manifest unavailable; do not publish' }
-          gh release upload $tag (Join-Path $newDir 'paoliang-latest.json') (Join-Path $legacyDir 'latest.json') $notes --clobber --repo '${{ github.repository }}'
+          gh release upload $tag (Join-Path $newDir 'paoliang-latest.json') (Join-Path $newDir 'paoliang-latest-cn.json') (Join-Path $newDir 'paoliang-latest-cn-fallback.json') (Join-Path $legacyDir 'latest.json') $notes --clobber --repo '${{ github.repository }}'
           if ($LASTEXITCODE) { throw 'Channel upload failed' }
           gh release edit $tag --notes-file $notes --repo '${{ github.repository }}'
           if ($LASTEXITCODE) { throw 'Release notes update failed' }

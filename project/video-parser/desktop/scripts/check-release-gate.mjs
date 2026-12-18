@@ -25,7 +25,10 @@ const liveMonitor = manifest.version === '1.12.0' && receipt.scope === 'live-mon
 const patch1121 = manifest.version === '1.12.1' && receipt.scope === 'proxy-runtime-maintenance-20261216'
 const patch1122 = manifest.version === '1.12.2' && receipt.scope === 'model-proxy-diagnostics-20261218'
 const patch1123 = manifest.version === '1.12.3' && receipt.scope === 'model-domestic-mirror-20261218'
-const required = patch1123
+const patch1124 = manifest.version === '1.12.4' && receipt.scope === 'updater-domestic-mirror-20261218'
+const required = patch1124
+  ? ['dependency-audit', 'runtime-integrity', 'automated-regressions', 'proxy-compatibility']
+  : patch1123
   ? ['dependency-audit', 'runtime-integrity', 'automated-regressions', 'proxy-compatibility']
   : patch1122
   ? ['dependency-audit', 'runtime-integrity', 'automated-regressions', 'proxy-compatibility']
@@ -50,6 +53,7 @@ if (liveMonitor && (!receipt.approval || !existsSync(resolve(root, 'RELEASE-1.12
 if (patch1121 && (!receipt.approval || !existsSync(resolve(root, 'RELEASE-1.12.1.md')))) failures.push('缺少本次维护更新批准或公开验证范围')
 if (patch1122 && (!receipt.approval || !existsSync(resolve(root, 'RELEASE-1.12.2.md')))) failures.push('缺少本次修复更新批准或公开验证范围')
 if (patch1123 && (!receipt.approval || !existsSync(resolve(root, 'RELEASE-1.12.3.md')))) failures.push('缺少本次国内镜像更新批准或公开验证范围')
+if (patch1124 && (!receipt.approval || !existsSync(resolve(root, 'RELEASE-1.12.4.md')))) failures.push('缺少本次国内自动更新渠道批准或公开验证范围')
 for (const name of required) {
   const check = receipt.checks[name]
   if (check?.status !== 'passed') { failures.push(`${name}: ${check?.status || 'missing'}`); continue }
@@ -57,7 +61,7 @@ for (const name of required) {
   const rel = relative(root, path)
   if (!check.evidence || isAbsolute(rel) || rel.startsWith('..') || !existsSync(path) || !readFileSync(path, 'utf8').trim()) failures.push(`${name}: 缺少项目内的实测证据`)
 }
-const sourcePaths = ['src', 'src-tauri/src', 'src-tauri/tauri.conf.json', 'package-lock.json', 'src-tauri/resources/bin/yt-dlp-plugins', ...((maintenance || tiktokFix || upstreamAll || liveMonitor || patch1121 || patch1122 || patch1123) ? ['package.json', 'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock', 'scripts'] : []), ...(tiktokFix ? ['src-tauri/examples/tiktok-smoke.rs', 'src-tauri/build.rs'] : []), ...((upstreamAll || liveMonitor || patch1121 || patch1122 || patch1123) ? ['src-tauri/examples', 'src-tauri/build.rs', 'vite.config.ts'] : [])]
+const sourcePaths = ['src', 'src-tauri/src', 'src-tauri/tauri.conf.json', 'package-lock.json', 'src-tauri/resources/bin/yt-dlp-plugins', ...((maintenance || tiktokFix || upstreamAll || liveMonitor || patch1121 || patch1122 || patch1123 || patch1124) ? ['package.json', 'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock', 'scripts'] : []), ...(tiktokFix ? ['src-tauri/examples/tiktok-smoke.rs', 'src-tauri/build.rs'] : []), ...((upstreamAll || liveMonitor || patch1121 || patch1122 || patch1123 || patch1124) ? ['src-tauri/examples', 'src-tauri/build.rs', 'vite.config.ts'] : [])]
 for (const path of sourcePaths) {
   const tree = execFileSync('git', ['rev-parse', `HEAD:project/video-parser/desktop/${path}`], { cwd: root, encoding: 'utf8' }).trim()
   if (receipt.sourceTrees?.[path] !== tree) failures.push(`${path}: 验收未对应当前源码`)

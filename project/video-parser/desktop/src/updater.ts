@@ -4,7 +4,15 @@ import { check, type DownloadEvent, type Update } from '@tauri-apps/plugin-updat
 export async function checkApplicationUpdate() {
   const proxy = await invoke<string | null>('update_proxy')
   // The Tauri update resource retains this proxy for downloadAndInstall too.
-  return check({ timeout: 30_000, ...(proxy ? { proxy } : {}) })
+  try {
+    return await check({ timeout: 30_000, ...(proxy ? { proxy } : {}) })
+  } catch (error) {
+    if (proxy) {
+      // If a saved local proxy (e.g. VPN) is stopped, fall back to direct domestic mirrors.
+      return check({ timeout: 30_000 })
+    }
+    throw error
+  }
 }
 
 export function installApplicationUpdate(update: Update, onEvent: (event: DownloadEvent) => void) {

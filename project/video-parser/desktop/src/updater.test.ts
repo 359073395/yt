@@ -23,6 +23,13 @@ it('does not silently change route when proxy configuration fails', async () => 
   await expect(checkApplicationUpdate()).rejects.toThrow('proxy configuration failed')
   expect(check).not.toHaveBeenCalled()
 })
+it('falls back to direct domestic mirror check when configured proxy check fails', async () => {
+  vi.mocked(invoke).mockResolvedValue('http://127.0.0.1:17892')
+  vi.mocked(check).mockRejectedValueOnce(new Error('proxy unreachable')).mockResolvedValueOnce(null)
+  await expect(checkApplicationUpdate()).resolves.toBeNull()
+  expect(check).toHaveBeenNthCalledWith(1, { timeout: 30_000, proxy: 'http://127.0.0.1:17892' })
+  expect(check).toHaveBeenNthCalledWith(2, { timeout: 30_000 })
+})
 it('gives the installer a separate long timeout without losing progress or restart', async () => {
   const onEvent = vi.fn()
   const downloadAndInstall = vi.fn().mockResolvedValue(undefined)
