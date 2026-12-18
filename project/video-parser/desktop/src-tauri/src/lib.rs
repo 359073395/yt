@@ -51,8 +51,11 @@ use windows_sys::Win32::{
 };
 
 const MODEL_BASE_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main";
+const MODEL_MIRROR_BASE_URL: &str = "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main";
 const TRANSLATION_BASE_URL: &str =
     "https://huggingface.co/Xenova/m2m100_418M/resolve/9c374f0b7aca709787cea97b047bfbbd1559d177";
+const TRANSLATION_MIRROR_BASE_URL: &str =
+    "https://hf-mirror.com/Xenova/m2m100_418M/resolve/9c374f0b7aca709787cea97b047bfbbd1559d177";
 const TRANSLATION_MODEL_BYTES: u64 = 646_109_073;
 const TRANSLATION_MODEL_FILES: [(&str, u64); 9] = [
     ("config.json", 908),
@@ -3184,6 +3187,125 @@ fn cancel_job(state: State<'_, RuntimeState>, job_id: String) -> Result<(), Stri
     Ok(())
 }
 
+fn model_download_candidates(
+    official_url: String,
+    mirror_url: String,
+    proxy: Option<String>,
+    prefer_mirror: bool,
+) -> Vec<(String, Option<String>, &'static str)> {
+    match (proxy, prefer_mirror) {
+        (Some(addr), false) => vec![
+            (official_url, Some(addr), "官方源（代理）"),
+            (mirror_url, None, "国内镜像（直连）"),
+        ],
+        (Some(addr), true) => vec![
+            (mirror_url, None, "国内镜像（直连）"),
+            (official_url, Some(addr), "官方源（代理）"),
+        ],
+        (None, _) => vec![
+            (mirror_url, None, "国内镜像（直连）"),
+            (official_url, None, "官方源（直连）"),
+        ],
+    }
+}
+
+fn download_file_to_part<F>(
+    partial: &Path,
+    candidates: &[(String, Option<String>, &'static str)],
+    min_bytes: u64,
+    cancel: &AtomicBool,
+    mut on_progress: F,
+) -> Result<(u64, bool), String>
+where
+    F: FnMut(u64, Option<u64>),
+{
+    let mut errors = Vec::new();
+    for (url, proxy, label) in candidates {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = fs::remove_file(partial);
+            return Err("模型下载已取消".into());
+        }
+        let client = match network::client_at(proxy.as_deref())
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(20 * 60))
+            .build()
+        {
+            Ok(client) => client,
+            Err(error) => {
+                errors.push(format!("{label}初始化失败：{error}"));
+                continue;
+            }
+        };
+        let mut response = match client
+            .get(url)
+            .header(reqwest::header::USER_AGENT, BROWSER_USER_AGENT)
+            .send()
+            .and_then(reqwest::blocking::Response::error_for_status)
+        {
+            Ok(response) => response,
+            Err(error) => {
+                errors.push(format!("{label}连接失败：{error}"));
+                continue;
+            }
+        };
+        let total = response.content_length();
+        let mut file = match File::create(partial) {
+            Ok(file) => file,
+            Err(error) => return Err(format!("无法创建模型文件：{error}")),
+        };
+        let mut buffer = vec![0u8; 128 * 1024];
+        let mut downloaded = 0u64;
+        let mut stream_err: Option<String> = None;
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                drop(file);
+                let _ = fs::remove_file(partial);
+                return Err("模型下载已取消".into());
+            }
+            let size = match response.read(&mut buffer) {
+                Ok(size) => size,
+                Err(error) => {
+                    stream_err = Some(format!("{label}下载中断：{error}"));
+                    break;
+                }
+            };
+            if size == 0 {
+                break;
+            }
+            if let Err(error) = file.write_all(&buffer[..size]) {
+                drop(file);
+                let _ = fs::remove_file(partial);
+                return Err(format!("模型写入失败：{error}"));
+            }
+            downloaded += size as u64;
+            on_progress(downloaded, total);
+        }
+        if let Some(err) = stream_err {
+            drop(file);
+            let _ = fs::remove_file(partial);
+            errors.push(err);
+            continue;
+        }
+        if let Err(error) = file.sync_all() {
+            drop(file);
+            let _ = fs::remove_file(partial);
+            return Err(format!("模型保存失败：{error}"));
+        }
+        if downloaded < min_bytes {
+            let _ = fs::remove_file(partial);
+            errors.push(format!("{label}文件不完整（仅 {downloaded} 字节）"));
+            continue;
+        }
+        let used_mirror = url.starts_with(MODEL_MIRROR_BASE_URL)
+            || url.starts_with(TRANSLATION_MIRROR_BASE_URL);
+        return Ok((downloaded, used_mirror));
+    }
+    Err(format!(
+        "模型下载失败（已尝试国内镜像直连与官方源）：{}",
+        errors.join("；")
+    ))
+}
+
 #[tauri::command]
 async fn download_model(
     app: tauri::AppHandle,
@@ -3202,69 +3324,38 @@ async fn download_model(
     cancel.store(false, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
         let partial = target.with_extension("bin.part");
-        let url = format!("{MODEL_BASE_URL}/ggml-{model_id}.bin");
-        let mut response = network::client(&url)
-            .connect_timeout(Duration::from_secs(20))
-            .timeout(Duration::from_secs(20 * 60))
-            .build()
-            .map_err(|error| error.to_string())?
-            .get(&url)
-            .send()
-            .and_then(reqwest::blocking::Response::error_for_status)
-            .map_err(|error| format!("模型下载失败（请确认“账号 → 网络代理”可访问 Hugging Face）：{error}"))?;
-        let total = response.content_length().unwrap_or(spec.2);
-        let mut file =
-            File::create(&partial).map_err(|error| format!("无法创建模型文件：{error}"))?;
-        let mut buffer = vec![0u8; 128 * 1024];
-        let mut downloaded = 0u64;
+        let official_url = format!("{MODEL_BASE_URL}/ggml-{model_id}.bin");
+        let mirror_url = format!("{MODEL_MIRROR_BASE_URL}/ggml-{model_id}.bin");
+        let proxy = network::endpoint(&official_url);
+        let prefer_mirror = proxy.is_none();
+        let candidates = model_download_candidates(official_url, mirror_url, proxy, prefer_mirror);
         let mut last_percent = -1i64;
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                drop(file);
-                let _ = fs::remove_file(&partial);
-                return Err("模型下载已取消".into());
-            }
-            let size = match response.read(&mut buffer) {
-                Ok(size) => size,
-                Err(error) => {
-                    drop(file);
-                    let _ = fs::remove_file(&partial);
-                    return Err(format!("模型下载中断：{error}"));
+        download_file_to_part(
+            &partial,
+            &candidates,
+            spec.2.saturating_mul(9) / 10,
+            &cancel,
+            |downloaded, total_len| {
+                let total = total_len.unwrap_or(spec.2);
+                let percent = downloaded
+                    .saturating_mul(100)
+                    .checked_div(total)
+                    .unwrap_or(0) as i64;
+                if percent != last_percent {
+                    last_percent = percent;
+                    let _ = app.emit(
+                        "model-progress",
+                        ModelProgress {
+                            model_id: model_id.clone(),
+                            percent: percent as f64,
+                            downloaded,
+                            total,
+                            message: format!("正在下载 {} 模型", spec.1),
+                        },
+                    );
                 }
-            };
-            if size == 0 {
-                break;
-            }
-            if let Err(error) = file.write_all(&buffer[..size]) {
-                drop(file);
-                let _ = fs::remove_file(&partial);
-                return Err(format!("模型写入失败：{error}"));
-            }
-            downloaded += size as u64;
-            let percent = downloaded
-                .saturating_mul(100)
-                .checked_div(total)
-                .unwrap_or(0) as i64;
-            if percent != last_percent {
-                last_percent = percent;
-                let _ = app.emit(
-                    "model-progress",
-                    ModelProgress {
-                        model_id: model_id.clone(),
-                        percent: percent as f64,
-                        downloaded,
-                        total,
-                        message: format!("正在下载 {} 模型", spec.1),
-                    },
-                );
-            }
-        }
-        file.sync_all()
-            .map_err(|error| format!("模型保存失败：{error}"))?;
-        if downloaded < spec.2.saturating_mul(9) / 10 {
-            let _ = fs::remove_file(&partial);
-            return Err("模型文件不完整，请重新下载".into());
-        }
+            },
+        )?;
         fs::rename(&partial, &target).map_err(|error| format!("模型安装失败：{error}"))?;
         Ok(())
     })
@@ -3284,11 +3375,8 @@ async fn download_translation_model(
     let cancel = state.cancel_model.clone();
     cancel.store(false, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
-        let client = network::client(TRANSLATION_BASE_URL)
-            .connect_timeout(Duration::from_secs(20))
-            .timeout(Duration::from_secs(20 * 60))
-            .build()
-            .map_err(|error| error.to_string())?;
+        let proxy = network::endpoint(TRANSLATION_BASE_URL);
+        let mut prefer_mirror = proxy.is_none();
         let mut completed = TRANSLATION_MODEL_FILES
             .iter()
             .filter_map(|(name, expected)| {
@@ -3316,57 +3404,27 @@ async fn download_translation_model(
             }
             let partial = PathBuf::from(format!("{}.part", target.to_string_lossy()));
             let _ = fs::remove_file(&partial);
-            let url = format!("{TRANSLATION_BASE_URL}/{name}");
-            let mut response = client
-                .get(url)
-                .send()
-                .and_then(reqwest::blocking::Response::error_for_status)
-                .map_err(|error| format!("翻译模型下载失败（{name}，请确认“账号 → 网络代理”可访问 Hugging Face）：{error}"))?;
-            let mut file =
-                File::create(&partial).map_err(|error| format!("无法创建翻译模型文件：{error}"))?;
-            let mut current = 0u64;
-            let mut buffer = vec![0u8; 128 * 1024];
-            loop {
-                if cancel.load(Ordering::Relaxed) {
-                    drop(file);
-                    let _ = fs::remove_file(&partial);
-                    return Err("模型下载已取消".into());
-                }
-                let size = match response.read(&mut buffer) {
-                    Ok(size) => size,
-                    Err(error) => {
-                        drop(file);
-                        let _ = fs::remove_file(&partial);
-                        return Err(format!("翻译模型下载中断：{error}"));
-                    }
-                };
-                if size == 0 {
-                    break;
-                }
-                if let Err(error) = file.write_all(&buffer[..size]) {
-                    drop(file);
-                    let _ = fs::remove_file(&partial);
-                    return Err(format!("翻译模型写入失败：{error}"));
-                }
-                current += size as u64;
-                let downloaded = completed.saturating_add(current);
-                let _ = app.emit(
-                    "model-progress",
-                    ModelProgress {
-                        model_id: "translation".into(),
-                        percent: (downloaded.saturating_mul(100) / TRANSLATION_MODEL_BYTES).min(100)
-                            as f64,
-                        downloaded,
-                        total: TRANSLATION_MODEL_BYTES,
-                        message: "正在下载中文翻译模型".into(),
-                    },
-                );
-            }
-            file.sync_all()
-                .map_err(|error| format!("翻译模型保存失败：{error}"))?;
-            if current < expected {
-                let _ = fs::remove_file(&partial);
-                return Err(format!("翻译模型文件不完整：{name}"));
+            let official_url = format!("{TRANSLATION_BASE_URL}/{name}");
+            let mirror_url = format!("{TRANSLATION_MIRROR_BASE_URL}/{name}");
+            let candidates =
+                model_download_candidates(official_url, mirror_url, proxy.clone(), prefer_mirror);
+            let (_, used_mirror) =
+                download_file_to_part(&partial, &candidates, expected, &cancel, |current, _| {
+                    let downloaded = completed.saturating_add(current);
+                    let _ = app.emit(
+                        "model-progress",
+                        ModelProgress {
+                            model_id: "translation".into(),
+                            percent: (downloaded.saturating_mul(100) / TRANSLATION_MODEL_BYTES)
+                                .min(100) as f64,
+                            downloaded,
+                            total: TRANSLATION_MODEL_BYTES,
+                            message: "正在下载中文翻译模型".into(),
+                        },
+                    );
+                })?;
+            if used_mirror {
+                prefer_mirror = true;
             }
             fs::rename(&partial, &target).map_err(|error| format!("翻译模型安装失败：{error}"))?;
             completed = completed.saturating_add(expected);
@@ -3960,5 +4018,39 @@ mod tests {
         assert!(!ai_uses_proxy("https://open.bigmodel.cn/api/paas/v4"));
         assert!(ai_uses_proxy("https://api.openai.com/v1"));
         assert!(ai_uses_proxy("https://openrouter.ai/api/v1"));
+    }
+
+    #[test]
+    fn model_download_candidates_prioritize_domestic_mirror_direct_when_no_proxy() {
+        let with_proxy = model_download_candidates(
+            "https://huggingface.co/model.bin".into(),
+            "https://hf-mirror.com/model.bin".into(),
+            Some("http://127.0.0.1:17892".into()),
+            false,
+        );
+        assert_eq!(with_proxy[0].0, "https://huggingface.co/model.bin");
+        assert_eq!(with_proxy[0].1.as_deref(), Some("http://127.0.0.1:17892"));
+        assert_eq!(with_proxy[1].0, "https://hf-mirror.com/model.bin");
+        assert_eq!(with_proxy[1].1, None);
+
+        let fallback_mirror = model_download_candidates(
+            "https://huggingface.co/model.bin".into(),
+            "https://hf-mirror.com/model.bin".into(),
+            Some("http://127.0.0.1:17892".into()),
+            true,
+        );
+        assert_eq!(fallback_mirror[0].0, "https://hf-mirror.com/model.bin");
+        assert_eq!(fallback_mirror[0].1, None);
+
+        let direct = model_download_candidates(
+            "https://huggingface.co/model.bin".into(),
+            "https://hf-mirror.com/model.bin".into(),
+            None,
+            true,
+        );
+        assert_eq!(direct[0].0, "https://hf-mirror.com/model.bin");
+        assert_eq!(direct[0].1, None);
+        assert_eq!(direct[1].0, "https://huggingface.co/model.bin");
+        assert_eq!(direct[1].1, None);
     }
 }
