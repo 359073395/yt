@@ -4,7 +4,7 @@
   "approval": "用户明确要求修复模型下载代理、弹窗报错等 Bug 并发布 1.12.2（2026-12-18）。",
   "sourceTrees": {
     "src": "07afeb6dbd722a08464b2a08a62494cc8f6c873c",
-    "src-tauri/src": "59875ecdfcb5b99edbd54cfb0153d74ab0b57453",
+    "src-tauri/src": "69c56d04b446de00830e1e897d1d8a6ce263d7da",
     "src-tauri/tauri.conf.json": "2848c50307cc67be1792ee365ce3b07a36375ade",
     "package-lock.json": "52f8f0fa4969aa8bedff9df3823630a39af8111e",
     "src-tauri/resources/bin/yt-dlp-plugins": "2f9b98c8a564ed70144c409f2b406a879e453ad4",
